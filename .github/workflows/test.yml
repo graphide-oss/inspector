@@ -137,7 +137,7 @@ jobs:
       - name: Run SDK to CLI verification
         env:
           NODE_OPTIONS: "--max-old-space-size=6144"
-          VITEST_MAX_WORKERS: "6"
+          VITEST_MAX_WORKERS: "5"
           FAST_DTS: "1"
           REST: ${{ needs.scope.result == 'success' && needs.scope.outputs.rest || 'full' }}
         run: |
@@ -161,13 +161,12 @@ jobs:
             GUARDS_PID=$!
             npm run build -w @mcpjam/sdk
             wait "$GUARDS_PID"
-            npx concurrently -n distcheck,pkgassert,evaluators,sdk1,sdk2,cli,vitest,design,chatui,widget,mcp,slack,core,discord --kill-others-on-fail \
+            npx concurrently -n distcheck,pkgassert,evaluators,sdk1,sdk2,vitest,design,chatui,widget,mcp,slack,core,discord --kill-others-on-fail \
               "npm run check:platform-runtime-safety:dist" \
               "npm run test:packaging:assert -w @mcpjam/sdk" \
               "npm test -w @mcpjam/evaluators" \
               "npm exec -w @mcpjam/sdk -- vitest run --shard=1/2" \
               "npm exec -w @mcpjam/sdk -- vitest run --shard=2/2" \
-              "npm run test:fast -w @mcpjam/cli" \
               "npm run test -w @mcpjam/vitest" \
               "npm run test -w @mcpjam/design-system" \
               "npm run test -w @mcpjam/chat-ui" \
@@ -177,6 +176,39 @@ jobs:
               "npm run verify -w @mcpjam/surface-core" \
               "npm run verify -w @mcpjam/discord-app"
           fi
+
+  cli-tests:
+    needs: scope
+    if: >-
+      !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.rest == 'full')
+    runs-on: ${{ vars.TEST_RUNNER || 'graphide-linux-x64-16' }}
+    timeout-minutes: 20
+    name: CLI Tests
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Cache workspace node_modules
+        id: node-modules
+        uses: actions/cache@v6
+        with:
+          path: |
+            node_modules
+            */node_modules
+            mcpjam-inspector/*/node_modules
+          key: nm-bare-node${{ env.NODE_VERSION }}-${{ hashFiles('package-lock.json', 'mcpjam-inspector/scripts/patch-harness-approvals.mjs') }}
+      - name: Install workspace dependencies
+        if: steps.node-modules.outputs.cache-hit != 'true'
+        run: npm ci --legacy-peer-deps
+      - name: Build the SDK
+        env:
+          TSUP_NO_DTS: "1"
+        run: npm run build -w @mcpjam/sdk
+      - name: Run CLI suite
+        run: npm run test:fast -w @mcpjam/cli
 
   node26:
     needs: scope
@@ -258,11 +290,11 @@ jobs:
       SCOPE: ${{ needs.scope.result == 'success' && needs.scope.outputs.inspector || 'full' }}
     runs-on: ${{ vars.TEST_RUNNER || 'graphide-linux-x64-32' }}
     timeout-minutes: 30
-    name: Inspector Tests ${{ matrix.shard }}/16
+    name: Inspector Tests ${{ matrix.shard }}/12
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
 
     steps:
       - name: Checkout code
@@ -320,25 +352,27 @@ jobs:
           TSUP_NO_DTS: "1"
         run: npm run build -w @mcpjam/sdk
 
-      - name: Run inspector tests (shard ${{ matrix.shard }}/16)
+      - name: Run inspector tests (shard ${{ matrix.shard }}/12)
         if: env.SCOPE != 'skip'
         shell: bash
         env:
           SHARD_NUM: ${{ matrix.shard }}
-          SHARD: ${{ matrix.shard }}/16
+          SHARD: ${{ matrix.shard }}/12
           SKIP_SDK_PREBUILD: "1"
-          VITEST_MAX_WORKERS: "6"
+          VITEST_MAX_WORKERS: "5"
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           npm run pretest -w @mcpjam/inspector
           run_vitest_pair() {
-            local s1=$(( (SHARD_NUM - 1) * 2 + 1 ))
-            local s2=$(( SHARD_NUM * 2 ))
+            local s1=$(( (SHARD_NUM - 1) * 3 + 1 ))
+            local s2=$(( (SHARD_NUM - 1) * 3 + 2 ))
+            local s3=$(( SHARD_NUM * 3 ))
             local extra="$*"
-            npx concurrently -n scripts,s1,s2 --kill-others-on-fail \
+            npx concurrently -n scripts,s1,s2,s3 --kill-others-on-fail \
               "cd mcpjam-inspector && node --test scripts/__tests__/*.test.mjs" \
-              "node .github/scripts/retry-worker-crash.mjs bash -c 'cd mcpjam-inspector && NODE_OPTIONS=--max-old-space-size=4096 ../node_modules/.bin/vitest run --shard=${s1}/32 ${extra}'" \
-              "node .github/scripts/retry-worker-crash.mjs bash -c 'cd mcpjam-inspector && NODE_OPTIONS=--max-old-space-size=4096 ../node_modules/.bin/vitest run --shard=${s2}/32 ${extra}'"
+              "node .github/scripts/retry-worker-crash.mjs bash -c 'cd mcpjam-inspector && NODE_OPTIONS=--max-old-space-size=3072 ../node_modules/.bin/vitest run --shard=${s1}/36 ${extra}'" \
+              "node .github/scripts/retry-worker-crash.mjs bash -c 'cd mcpjam-inspector && NODE_OPTIONS=--max-old-space-size=3072 ../node_modules/.bin/vitest run --shard=${s2}/36 ${extra}'" \
+              "node .github/scripts/retry-worker-crash.mjs bash -c 'cd mcpjam-inspector && NODE_OPTIONS=--max-old-space-size=3072 ../node_modules/.bin/vitest run --shard=${s3}/36 ${extra}'"
           }
           case "$SCOPE" in
             changed)
