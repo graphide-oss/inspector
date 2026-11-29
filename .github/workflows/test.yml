@@ -290,11 +290,11 @@ jobs:
       SCOPE: ${{ needs.scope.result == 'success' && needs.scope.outputs.inspector || 'full' }}
     runs-on: ${{ vars.TEST_RUNNER || 'graphide-linux-x64-32' }}
     timeout-minutes: 30
-    name: Inspector Tests ${{ matrix.shard }}/12
+    name: Inspector Tests ${{ matrix.shard }}/10
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
 
     steps:
       - name: Checkout code
@@ -352,12 +352,12 @@ jobs:
           TSUP_NO_DTS: "1"
         run: npm run build -w @mcpjam/sdk
 
-      - name: Run inspector tests (shard ${{ matrix.shard }}/12)
+      - name: Run inspector tests (shard ${{ matrix.shard }}/10)
         if: env.SCOPE != 'skip'
         shell: bash
         env:
           SHARD_NUM: ${{ matrix.shard }}
-          SHARD: ${{ matrix.shard }}/12
+          SHARD: ${{ matrix.shard }}/10
           SKIP_SDK_PREBUILD: "1"
           VITEST_MAX_WORKERS: "5"
         run: |
@@ -370,9 +370,9 @@ jobs:
             local extra="$*"
             npx concurrently -n scripts,s1,s2,s3 --kill-others-on-fail \
               "cd mcpjam-inspector && node --test scripts/__tests__/*.test.mjs" \
-              "node .github/scripts/retry-worker-crash.mjs bash -c 'cd mcpjam-inspector && NODE_OPTIONS=--max-old-space-size=3072 ../node_modules/.bin/vitest run --shard=${s1}/36 ${extra}'" \
-              "node .github/scripts/retry-worker-crash.mjs bash -c 'cd mcpjam-inspector && NODE_OPTIONS=--max-old-space-size=3072 ../node_modules/.bin/vitest run --shard=${s2}/36 ${extra}'" \
-              "node .github/scripts/retry-worker-crash.mjs bash -c 'cd mcpjam-inspector && NODE_OPTIONS=--max-old-space-size=3072 ../node_modules/.bin/vitest run --shard=${s3}/36 ${extra}'"
+              "node .github/scripts/retry-worker-crash.mjs bash -c 'cd mcpjam-inspector && NODE_OPTIONS=--max-old-space-size=3072 ../node_modules/.bin/vitest run --shard=${s1}/30 ${extra}'" \
+              "node .github/scripts/retry-worker-crash.mjs bash -c 'cd mcpjam-inspector && NODE_OPTIONS=--max-old-space-size=3072 ../node_modules/.bin/vitest run --shard=${s2}/30 ${extra}'" \
+              "node .github/scripts/retry-worker-crash.mjs bash -c 'cd mcpjam-inspector && NODE_OPTIONS=--max-old-space-size=3072 ../node_modules/.bin/vitest run --shard=${s3}/30 ${extra}'"
           }
           case "$SCOPE" in
             changed)
@@ -494,14 +494,10 @@ jobs:
   mobile-layout:
     runs-on: ${{ vars.TEST_RUNNER || 'graphide-linux-x64-16' }}
     timeout-minutes: 20
-    name: Mobile layout (Playwright) ${{ matrix.shard }}/2
+    name: Mobile layout (Playwright)
     needs: scope
     if: >-
       !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.app == 'true')
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2]
     env:
       VITE_DISABLE_SENTRY: "true"
       DO_NOT_TRACK: "1"
@@ -559,14 +555,14 @@ jobs:
         working-directory: mcpjam-inspector
         env:
           MOBILE_LAYOUT_RESULTS_DIR: test-results/mobile-layout
-          PW_WORKERS: "6"
-        run: npx playwright test --config playwright.mobile-layout.config.ts --shard=${{ matrix.shard }}/2
+          PW_WORKERS: "8"
+        run: npx playwright test --config playwright.mobile-layout.config.ts
 
       - name: Upload mobile layout report
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: playwright-report-mobile-layout-${{ matrix.shard }}
+          name: playwright-report-mobile-layout
           path: mcpjam-inspector/test-results/mobile-layout/
           retention-days: 7
           if-no-files-found: ignore
@@ -577,11 +573,11 @@ jobs:
       !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.app == 'true')
     runs-on: ${{ vars.TEST_RUNNER || 'graphide-linux-x64-16' }}
     timeout-minutes: 30
-    name: Telemetry egress (Playwright, telemetry on) ${{ matrix.shard }}/4
+    name: Telemetry egress (Playwright, telemetry on) ${{ matrix.shard }}/2
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2]
     env:
       TSUP_NO_DTS: "1"
 
@@ -641,10 +637,10 @@ jobs:
             "npm run build:server -w @mcpjam/inspector" \
             "npm run build:client:telemetry-e2e -w @mcpjam/inspector"
 
-      - name: Run telemetry egress e2e (shard ${{ matrix.shard }}/4)
+      - name: Run telemetry egress e2e (shard ${{ matrix.shard }}/2)
         env:
-          PW_WORKERS: "8"
-        run: npm run test:e2e:telemetry -w @mcpjam/inspector -- --shard=${{ matrix.shard }}/4
+          PW_WORKERS: "12"
+        run: npm run test:e2e:telemetry -w @mcpjam/inspector -- --shard=${{ matrix.shard }}/2
 
       - name: Upload telemetry egress report
         if: failure()
