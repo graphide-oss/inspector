@@ -15,7 +15,7 @@ export default defineConfig({
   tsconfig: join(libDir, "tsconfig.json"),
   format: ["esm", "cjs"],
   sourcemap: true,
-  dts: true,
+  dts: process.env.TSUP_NO_DTS !== "1",
   clean: false, // Don't clean - other builds output here too
   splitting: false,
   target: "node18",

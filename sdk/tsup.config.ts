@@ -66,7 +66,7 @@ export default defineConfig({
   external: ["@sentry/node"],
   format: ["esm"],
   target: "node20",
-  dts: true,
+  dts: process.env.TSUP_NO_DTS !== "1",
   splitting: false,
   sourcemap: true,
   clean: true,

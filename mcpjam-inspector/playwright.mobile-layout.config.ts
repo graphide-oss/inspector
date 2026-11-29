@@ -13,8 +13,8 @@ export default defineConfig({
   outputDir:
     process.env.MOBILE_LAYOUT_RESULTS_DIR ??
     path.join(tmpdir(), "mcpjam-mobile-layout-results"),
-  fullyParallel: false,
-  workers: 1,
+  fullyParallel: Boolean(process.env.PW_WORKERS),
+  workers: process.env.PW_WORKERS ? Number(process.env.PW_WORKERS) : 1,
   timeout: 90_000,
   forbidOnly: Boolean(process.env.CI),
   reporter: "list",

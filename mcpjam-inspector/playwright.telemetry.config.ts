@@ -24,7 +24,7 @@ export default defineConfig({
   // `fullyParallel` only lets `--shard` split this one file by test, so CI
   // can spread it over machines; `workers: 1` still runs one test at a time.
   fullyParallel: true,
-  workers: 1,
+  workers: process.env.PW_WORKERS ? Number(process.env.PW_WORKERS) : 1,
   forbidOnly: !!process.env.CI,
   // No retries, deliberately. A leak that shows up one run in three is a leak;
   // a retry would turn it green.

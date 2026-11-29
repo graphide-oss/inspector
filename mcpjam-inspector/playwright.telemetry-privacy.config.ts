@@ -6,7 +6,8 @@ import { defineConfig } from "@playwright/test";
 export default defineConfig({
   testDir: "./e2e",
   testMatch: "telemetry-privacy.browser.ts",
-  workers: 1,
+  fullyParallel: Boolean(process.env.PW_WORKERS),
+  workers: process.env.PW_WORKERS ? Number(process.env.PW_WORKERS) : 1,
   forbidOnly: !!process.env.CI,
   timeout: 90_000,
   use: {

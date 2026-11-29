@@ -22,7 +22,9 @@ const workersByMemory = Math.floor(
   (totalMb - MAIN_HEAP_MB - RESERVED_MB) / (WORKER_HEAP_MB + WORKER_OVERHEAD_MB),
 );
 const workersByCpu = os.availableParallelism() - 1;
-const maxWorkers = Math.max(1, Math.min(workersByCpu, workersByMemory));
+const maxWorkers = process.env.VITEST_MAX_WORKERS
+  ? Number(process.env.VITEST_MAX_WORKERS)
+  : Math.max(1, Math.min(workersByCpu, workersByMemory));
 const execArgv = [`--max-old-space-size=${WORKER_HEAP_MB}`];
 
 export default defineConfig({

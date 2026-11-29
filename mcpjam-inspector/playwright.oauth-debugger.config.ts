@@ -13,10 +13,10 @@ export default defineConfig({
   testDir: "./e2e",
   testMatch: /oauth-debugger\.spec\.ts/,
   timeout: 90_000,
-  fullyParallel: false,
+  fullyParallel: Boolean(process.env.PW_WORKERS),
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
-  workers: 1,
+  workers: process.env.PW_WORKERS ? Number(process.env.PW_WORKERS) : 1,
   reporter: [["list"], ["html", { open: "never" }]],
   use: {
     trace: "retain-on-failure",

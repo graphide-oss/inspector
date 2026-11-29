@@ -19,7 +19,11 @@ export default defineConfig({
     globals: true,
     // The root CI job runs this suite beside nine other package lanes. Limit
     // Vitest's workers so its RPC stays responsive under runner contention.
-    maxWorkers: process.env.CI ? 2 : undefined,
+    maxWorkers: process.env.VITEST_MAX_WORKERS
+      ? Number(process.env.VITEST_MAX_WORKERS)
+      : process.env.CI
+        ? 2
+        : undefined,
     // `src/**/__tests__` as well as `tests/`: contract-shaped suites that
     // must live beside the module they pin (the permalink route registry, the
     // tool-policy table) were invisible to the runner while only `tests/` was
