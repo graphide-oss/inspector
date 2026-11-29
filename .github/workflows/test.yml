@@ -144,7 +144,8 @@ jobs:
       - name: Run SDK to CLI verification
         env:
           NODE_OPTIONS: "--max-old-space-size=6144"
-          VITEST_MAX_WORKERS: "20"
+          VITEST_MAX_WORKERS: "12"
+          FAST_DTS: "1"
           REST: ${{ needs.scope.result == 'success' && needs.scope.outputs.rest || 'full' }}
         run: |
           if [ "$REST" = "checks" ]; then
@@ -165,7 +166,7 @@ jobs:
               "npm run check:platform-runtime-safety:dist" \
               "npm run test:packaging:assert -w @mcpjam/sdk" \
               "npm test -w @mcpjam/evaluators" \
-              "npm run test -w @mcpjam/sdk" \
+              "npm exec -w @mcpjam/sdk -- vitest run" \
               "npm run test:fast -w @mcpjam/cli" \
               "npm run test -w @mcpjam/vitest" \
               "npm run test -w @mcpjam/design-system" \
@@ -210,8 +211,8 @@ jobs:
         run: npm run build -w @mcpjam/sdk
       - name: Run the SDK suite on Node 26
         env:
-          VITEST_MAX_WORKERS: "28"
-        run: npm run test -w @mcpjam/sdk
+          VITEST_MAX_WORKERS: "14"
+        run: npm exec -w @mcpjam/sdk -- vitest run
 
   packaging:
     needs: scope
@@ -248,6 +249,8 @@ jobs:
         run: npm ci --legacy-peer-deps
 
       - name: Verify the packed tarballs install and run
+        env:
+          FAST_DTS: "1"
         run: npm run test:ci:packaging
 
   inspector:
@@ -257,11 +260,11 @@ jobs:
       SCOPE: ${{ needs.scope.result == 'success' && needs.scope.outputs.inspector || 'full' }}
     runs-on: ${{ vars.TEST_RUNNER || 'graphide-linux-x64-32' }}
     timeout-minutes: 30
-    name: Inspector Tests ${{ matrix.shard }}/6
+    name: Inspector Tests ${{ matrix.shard }}/12
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
 
     steps:
       - name: Checkout code
@@ -288,9 +291,31 @@ jobs:
             mcpjam-inspector/*/node_modules
           key: nm-bare-node${{ env.NODE_VERSION }}-${{ hashFiles('package-lock.json', 'mcpjam-inspector/scripts/patch-harness-approvals.mjs') }}
 
+      - name: Cache Playwright browsers
+        if: env.SCOPE != 'skip'
+        id: pw-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: pw-chromium-v1.63.0
+
       - name: Install workspace dependencies
         if: env.SCOPE != 'skip' && steps.node-modules.outputs.cache-hit != 'true'
         run: npm ci --legacy-peer-deps
+
+      - name: Install pinned Chromium and system dependencies
+        if: env.SCOPE != 'skip'
+        env:
+          PW_CACHE_HIT: ${{ steps.pw-cache.outputs.cache-hit }}
+        run: |
+          if [ "$PW_CACHE_HIT" != "true" ]; then
+            npx playwright install --with-deps chromium
+          else
+            CHROME_BIN=$(find ~/.cache/ms-playwright -type f \( -name chrome -o -name headless_shell \) 2>/dev/null | head -n 1)
+            if [ -z "$CHROME_BIN" ] || ldd "$CHROME_BIN" 2>/dev/null | grep -q "not found"; then
+              npx playwright install-deps chromium
+            fi
+          fi
 
       - name: Build the SDK
         if: env.SCOPE != 'skip'
@@ -298,22 +323,29 @@ jobs:
           TSUP_NO_DTS: "1"
         run: npm run build -w @mcpjam/sdk
 
-      - name: Run inspector tests (shard ${{ matrix.shard }}/6)
+      - name: Run inspector tests (shard ${{ matrix.shard }}/12)
         if: env.SCOPE != 'skip'
         shell: bash
         env:
-          SHARD: ${{ matrix.shard }}/6
+          SHARD_NUM: ${{ matrix.shard }}
+          SHARD: ${{ matrix.shard }}/12
           SKIP_SDK_PREBUILD: "1"
-          VITEST_MAX_WORKERS: "24"
+          VITEST_MAX_WORKERS: "6"
         run: |
-          echo "Runner resources: $(nproc) vCPU, $(free -m | awk '/Mem:/ {print $2}') MiB RAM"
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          run_shard() {
-            node .github/scripts/retry-worker-crash.mjs npm run test -w @mcpjam/inspector -- --shard="$SHARD" "$@"
+          npm run pretest -w @mcpjam/inspector
+          run_vitest_pair() {
+            local s1=$(( (SHARD_NUM - 1) * 2 + 1 ))
+            local s2=$(( SHARD_NUM * 2 ))
+            local extra="$*"
+            npx concurrently -n scripts,s1,s2 --kill-others-on-fail \
+              "cd mcpjam-inspector && node --test scripts/__tests__/*.test.mjs" \
+              "node .github/scripts/retry-worker-crash.mjs bash -c 'cd mcpjam-inspector && NODE_OPTIONS=--max-old-space-size=4096 ../node_modules/.bin/vitest run --shard=${s1}/24 ${extra}'" \
+              "node .github/scripts/retry-worker-crash.mjs bash -c 'cd mcpjam-inspector && NODE_OPTIONS=--max-old-space-size=4096 ../node_modules/.bin/vitest run --shard=${s2}/24 ${extra}'"
           }
           case "$SCOPE" in
             changed)
-              run_shard --changed HEAD^1 --passWithNoTests
+              run_vitest_pair --changed HEAD^1 --passWithNoTests
               ;;
             docs)
               mapfile -t files < <(git grep -l -F 'docs/' -- 'mcpjam-inspector/**/*.test.*' | sed 's#^mcpjam-inspector/##')
@@ -321,10 +353,10 @@ jobs:
                 echo "No Inspector test mentions docs/."
                 exit 0
               fi
-              run_shard --passWithNoTests "${files[@]}"
+              node .github/scripts/retry-worker-crash.mjs npm run test -w @mcpjam/inspector -- --shard="$SHARD" --passWithNoTests "${files[@]}"
               ;;
             *)
-              run_shard
+              run_vitest_pair
               ;;
           esac
 
@@ -415,7 +447,7 @@ jobs:
       - name: Run OAuth Debugger e2e
         working-directory: mcpjam-inspector
         env:
-          PW_WORKERS: "4"
+          PW_WORKERS: "8"
         run: npx playwright test -c playwright.oauth-debugger.config.ts
 
       - name: Upload Playwright report
@@ -494,7 +526,7 @@ jobs:
         working-directory: mcpjam-inspector
         env:
           MOBILE_LAYOUT_RESULTS_DIR: test-results/mobile-layout
-          PW_WORKERS: "8"
+          PW_WORKERS: "12"
         run: npx playwright test --config playwright.mobile-layout.config.ts
 
       - name: Upload mobile layout report
@@ -579,7 +611,7 @@ jobs:
 
       - name: Run telemetry egress e2e (shard ${{ matrix.shard }}/3)
         env:
-          PW_WORKERS: "6"
+          PW_WORKERS: "8"
         run: npm run test:e2e:telemetry -w @mcpjam/inspector -- --shard=${{ matrix.shard }}/3
 
       - name: Upload telemetry egress report
@@ -600,10 +632,17 @@ jobs:
     runs-on: ${{ vars.TEST_RUNNER || 'graphide-linux-x64-16' }}
     timeout-minutes: 20
     name: Telemetry Privacy (browser)
+    container: mcr.microsoft.com/playwright:v1.63.0-noble
     env:
       TSUP_NO_DTS: "1"
 
     steps:
+      - name: Prepare container certificates
+        run: |
+          update-ca-certificates --fresh
+          test -s /etc/ssl/certs/ca-certificates.crt
+          echo "GIT_SSL_CAINFO=/etc/ssl/certs/ca-certificates.crt" >> "$GITHUB_ENV"
+
       - name: Checkout code
         uses: actions/checkout@v7
         with:
@@ -625,29 +664,9 @@ jobs:
             mcpjam-inspector/*/node_modules
           key: nm-bare-node${{ env.NODE_VERSION }}-${{ hashFiles('package-lock.json', 'mcpjam-inspector/scripts/patch-harness-approvals.mjs') }}
 
-      - name: Cache Playwright browsers
-        id: pw-cache
-        uses: actions/cache@v6
-        with:
-          path: ~/.cache/ms-playwright
-          key: pw-chromium-v1.63.0
-
       - name: Install workspace dependencies
         if: steps.node-modules.outputs.cache-hit != 'true'
         run: npm ci --legacy-peer-deps
-
-      - name: Install pinned Chromium and system dependencies
-        env:
-          PW_CACHE_HIT: ${{ steps.pw-cache.outputs.cache-hit }}
-        run: |
-          if [ "$PW_CACHE_HIT" != "true" ]; then
-            npx playwright install --with-deps chromium
-          else
-            CHROME_BIN=$(find ~/.cache/ms-playwright -type f \( -name chrome -o -name headless_shell \) 2>/dev/null | head -n 1)
-            if [ -z "$CHROME_BIN" ] || ldd "$CHROME_BIN" 2>/dev/null | grep -q "not found"; then
-              npx playwright install-deps chromium
-            fi
-          fi
 
       - name: Build SDK exports used by telemetry fixtures
         run: npm run build -w @mcpjam/sdk

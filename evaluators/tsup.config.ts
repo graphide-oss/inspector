@@ -37,7 +37,7 @@ export default defineConfig({
   ],
   format: ["esm"],
   splitting: true,
-  dts: true,
+  dts: process.env.TSUP_NO_DTS !== "1",
   clean: true,
   target: "es2022",
 });

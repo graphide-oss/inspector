@@ -32,7 +32,9 @@
  * contain package.json and README and nothing else.
  */
 
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawn, spawnSync } from "node:child_process";
+import { promisify } from "node:util";
+const execFileAsync = promisify(execFile);
 import {
   mkdtempSync,
   mkdirSync,
@@ -84,6 +86,28 @@ function pack(workspaceDir, destination) {
   return path.join(destination, name);
 }
 
+function runAsync(command, args, options = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, { ...options, stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (d) => { stdout += d.toString("utf8"); });
+    child.stderr.on("data", (d) => { stderr += d.toString("utf8"); });
+    child.on("error", reject);
+    child.on("close", (status) => resolve({ status, stdout, stderr }));
+  });
+}
+
+async function packAsync(workspaceDir, destination) {
+  const { stdout } = await execFileAsync(
+    "npm",
+    ["pack", "--pack-destination", destination, "--silent"],
+    { cwd: workspaceDir, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }
+  );
+  const name = stdout.trim().split("\n").filter(Boolean).pop();
+  return path.join(destination, name);
+}
+
 const workDir = mkdtempSync(path.join(os.tmpdir(), "mcpjam-vitest-pack-"));
 let exitCode = 0;
 
@@ -91,9 +115,11 @@ try {
   console.log("packing workspaces...");
   // The SDK is packed too: the fixture must consume the same build a publish
   // would ship, not the workspace symlink.
-  const evaluatorTarball = pack(path.join(repoRoot, "evaluators"), workDir);
-  const sdkTarball = pack(path.join(repoRoot, "sdk"), workDir);
-  const vitestTarball = pack(packageDir, workDir);
+  const [evaluatorTarball, sdkTarball, vitestTarball] = await Promise.all([
+    packAsync(path.join(repoRoot, "evaluators"), workDir),
+    packAsync(path.join(repoRoot, "sdk"), workDir),
+    packAsync(packageDir, workDir),
+  ]);
   console.log(`  sdk    ${path.basename(sdkTarball)}`);
   console.log(`  vitest ${path.basename(vitestTarball)}`);
 
@@ -402,25 +428,30 @@ void testEval; void describeEvalSuite; void runVariants;
   }
 
   console.log("running child vitest processes...");
-  for (const scenario of scenarios) {
-    const result = run(
-      "npx",
-      ["vitest", "run", scenario.file, "--reporter", "verbose"],
-      {
-        cwd: fixtureDir,
-        env: {
-          ...process.env,
-          CI: "true",
-          MCPJAM_API_KEY: "sk_packaging_fixture",
-          MCPJAM_BASE_URL: "https://packaging.invalid",
-          MCPJAM_PROJECT_ID: "project_fixture",
-          DO_NOT_TRACK: "1",
-          MCPJAM_RUN_METADATA: "",
-          MCPJAM_RUN_NAME: "",
-          MCPJAM_RUN_TAGS: "",
-        },
-      }
-    );
+  const scenarioResults = await Promise.all(
+    scenarios.map(async (scenario) => ({
+      scenario,
+      result: await runAsync(
+        "npx",
+        ["vitest", "run", scenario.file, "--reporter", "verbose"],
+        {
+          cwd: fixtureDir,
+          env: {
+            ...process.env,
+            CI: "true",
+            MCPJAM_API_KEY: "sk_packaging_fixture",
+            MCPJAM_BASE_URL: "https://packaging.invalid",
+            MCPJAM_PROJECT_ID: "project_fixture",
+            DO_NOT_TRACK: "1",
+            MCPJAM_RUN_METADATA: "",
+            MCPJAM_RUN_NAME: "",
+            MCPJAM_RUN_TAGS: "",
+          },
+        }
+      ),
+    }))
+  );
+  for (const { scenario, result } of scenarioResults) {
     const output = `${result.stdout ?? ""}${result.stderr ?? ""}`;
     const zero = result.status === 0;
 

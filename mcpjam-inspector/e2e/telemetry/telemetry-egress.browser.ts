@@ -258,108 +258,120 @@ function pageNow(page: Page): Promise<number> {
   return page.evaluate(() => Date.now());
 }
 
-test("SPA navigation from a normal page onto every credential page and back", async ({
-  page,
-}) => {
-  const recorder = await installEgressRecorder(page, {
-    sentryLatencyMs: SENTRY_LATENCY_MS,
-  });
-  await openNormalPage(page, recorder);
-  // One entry per return to the normal page: from the moment the visitor
-  // left the credential page until they leave the normal page again.
-  const returns: Array<{
-    id: string;
-    from: number;
-    until: number;
-    mark: number;
-    eventId: string;
-  }> = [];
-  for (const [index, [id, url]] of pageCorpus().entries()) {
-    const dwell = ROUND_TRIP_DWELLS_MS[index % ROUND_TRIP_DWELLS_MS.length]!;
-    await spaNavigate(page, url);
-    await page.mouse.click(5, 5);
-    await page.waitForTimeout(dwell.away);
-    const mark = recorder.mark();
-    const from = await pageNow(page);
-    await page.goBack();
-    // Some credential pages hand off to another page (`/home`); back from
-    // there is not the normal page, so go to it.
-    if (new URL(page.url()).pathname !== NORMAL_PAGE) {
-      await spaNavigate(page, NORMAL_PAGE);
-    }
-    await expect(page.getByText(NORMAL_PAGE_TEXT).first()).toBeVisible();
-    // An interaction straight away: posthog-js holds a new recording's
-    // first flush until there is one.
-    await page.mouse.click(5, 5);
-    await page.waitForTimeout(dwell.back);
-    // Every unresolved destination can stop replay. Require a new full
-    // recording after this return, beyond the conservative settling delay.
-    await waitForFullReplay(page, recorder, 30_000, mark, from);
-    await waitForSentryReplay(page, recorder, mark, from);
-    const eventId = await captureSentryProof(page, `liveness check after ${id}`);
-    returns.push({ id, from, until: await pageNow(page), mark, eventId });
-  }
-  await interact(page);
-  await throwUncaught(page, "after the round trip");
-  await drain(page, recorder);
-  const scan = expectClean(recorder, "SPA navigation", {
-    posthogEvents: ["$snapshot"],
-    posthogFullSnapshot: true,
-    sentryItems: ["event"],
-    sentryFullSnapshot: true,
-  });
+const spaCorpusEntries = [...pageCorpus().entries()];
+const SPA_CHUNK_SIZE = 3;
+const spaChunks: Array<Array<[number, [string, string]]>> = [];
+for (let i = 0; i < spaCorpusEntries.length; i += SPA_CHUNK_SIZE) {
+  spaChunks.push(spaCorpusEntries.slice(i, i + SPA_CHUNK_SIZE));
+}
 
-  // Both recorders must send fresh recording bytes after every return.
-  // Retained strict breadcrumbs can keep later errors strict, so correlate
-  // diagnostic arrival by the SDK's minted event ID, not free text/replay tags.
-  const errors = sentryItems(scan.decoded).filter(
-    (item) => item.type === "event",
-  );
-  for (const visit of returns) {
-    const recorded = posthogReplayEvents(
-      recorder.scanSince(visit.mark).decoded,
-    ).filter((event) => {
-      const at = (event as { timestamp?: unknown }).timestamp;
-      return (
-        (event.type === RRWEB.FullSnapshot ||
-          event.type === RRWEB.IncrementalSnapshot) &&
-        typeof at === "number" &&
-        at >= visit.from &&
-        at <= visit.until
-      );
+for (const [chunkIndex, chunk] of spaChunks.entries()) {
+  const isFinalChunk = chunkIndex === spaChunks.length - 1;
+  test(`SPA navigation from a normal page onto credential pages (${chunkIndex + 1}/${spaChunks.length}) and back`, async ({
+    page,
+  }) => {
+    const recorder = await installEgressRecorder(page, {
+      sentryLatencyMs: SENTRY_LATENCY_MS,
     });
-    expect
-      .soft(
-        recorded.length,
-        `PostHog replay was not recording after leaving ${visit.id}`,
-      )
-      .toBeGreaterThan(0);
-    expect.soft(errors.some((item) =>
-      (item.payload as { event_id?: unknown }).event_id === visit.eventId),
-      `Sentry diagnostic did not arrive after leaving ${visit.id}`).toBe(true);
-    expect.soft(sentryReplayEvents(recorder.scanSince(visit.mark).decoded).some((event) => {
-      const at = (event as { timestamp?: unknown }).timestamp;
-      return (event.type === RRWEB.FullSnapshot || event.type === RRWEB.IncrementalSnapshot)
-        && typeof at === "number" && at >= visit.from && at <= visit.until;
-    }), `Sentry replay did not resume after leaving ${visit.id}`).toBe(true);
-  }
-  // The last return lasts past Sentry's minimum, so what it recorded there
-  // is sent, not only tagged.
-  const last = returns.at(-1)!;
-  expect(
-    sentryReplayEvents(scan.decoded).some((event) => {
-      const at = (event as { timestamp?: unknown }).timestamp;
-      return (
-        (event.type === RRWEB.FullSnapshot ||
-          event.type === RRWEB.IncrementalSnapshot) &&
-        typeof at === "number" &&
-        at >= last.from &&
-        at <= last.until
-      );
-    }),
-    "Sentry sent nothing it recorded during the last return",
-  ).toBe(true);
-});
+    await openNormalPage(page, recorder);
+    // One entry per return to the normal page: from the moment the visitor
+    // left the credential page until they leave the normal page again.
+    const returns: Array<{
+      id: string;
+      from: number;
+      until: number;
+      mark: number;
+      eventId: string;
+    }> = [];
+    for (const [index, [id, url]] of chunk) {
+      const dwell = ROUND_TRIP_DWELLS_MS[index % ROUND_TRIP_DWELLS_MS.length]!;
+      await spaNavigate(page, url);
+      await page.mouse.click(5, 5);
+      await page.waitForTimeout(dwell.away);
+      const mark = recorder.mark();
+      const from = await pageNow(page);
+      await page.goBack();
+      // Some credential pages hand off to another page (`/home`); back from
+      // there is not the normal page, so go to it.
+      if (new URL(page.url()).pathname !== NORMAL_PAGE) {
+        await spaNavigate(page, NORMAL_PAGE);
+      }
+      await expect(page.getByText(NORMAL_PAGE_TEXT).first()).toBeVisible();
+      // An interaction straight away: posthog-js holds a new recording's
+      // first flush until there is one.
+      await page.mouse.click(5, 5);
+      await page.waitForTimeout(dwell.back);
+      // Every unresolved destination can stop replay. Require a new full
+      // recording after this return, beyond the conservative settling delay.
+      await waitForFullReplay(page, recorder, 30_000, mark, from);
+      await waitForSentryReplay(page, recorder, mark, from);
+      const eventId = await captureSentryProof(page, `liveness check after ${id}`);
+      returns.push({ id, from, until: await pageNow(page), mark, eventId });
+    }
+    await interact(page);
+    await throwUncaught(page, "after the round trip");
+    await drain(page, recorder);
+    const scan = expectClean(recorder, "SPA navigation", {
+      posthogEvents: ["$snapshot"],
+      posthogFullSnapshot: true,
+      sentryItems: ["event"],
+      sentryFullSnapshot: true,
+    });
+
+    // Both recorders must send fresh recording bytes after every return.
+    // Retained strict breadcrumbs can keep later errors strict, so correlate
+    // diagnostic arrival by the SDK's minted event ID, not free text/replay tags.
+    const errors = sentryItems(scan.decoded).filter(
+      (item) => item.type === "event",
+    );
+    for (const visit of returns) {
+      const recorded = posthogReplayEvents(
+        recorder.scanSince(visit.mark).decoded,
+      ).filter((event) => {
+        const at = (event as { timestamp?: unknown }).timestamp;
+        return (
+          (event.type === RRWEB.FullSnapshot ||
+            event.type === RRWEB.IncrementalSnapshot) &&
+          typeof at === "number" &&
+          at >= visit.from &&
+          at <= visit.until
+        );
+      });
+      expect
+        .soft(
+          recorded.length,
+          `PostHog replay was not recording after leaving ${visit.id}`,
+        )
+        .toBeGreaterThan(0);
+      expect.soft(errors.some((item) =>
+        (item.payload as { event_id?: unknown }).event_id === visit.eventId),
+        `Sentry diagnostic did not arrive after leaving ${visit.id}`).toBe(true);
+      expect.soft(sentryReplayEvents(recorder.scanSince(visit.mark).decoded).some((event) => {
+        const at = (event as { timestamp?: unknown }).timestamp;
+        return (event.type === RRWEB.FullSnapshot || event.type === RRWEB.IncrementalSnapshot)
+          && typeof at === "number" && at >= visit.from && at <= visit.until;
+      }), `Sentry replay did not resume after leaving ${visit.id}`).toBe(true);
+    }
+    if (isFinalChunk) {
+      // The last return lasts past Sentry's minimum, so what it recorded there
+      // is sent, not only tagged.
+      const last = returns.at(-1)!;
+      expect(
+        sentryReplayEvents(scan.decoded).some((event) => {
+          const at = (event as { timestamp?: unknown }).timestamp;
+          return (
+            (event.type === RRWEB.FullSnapshot ||
+              event.type === RRWEB.IncrementalSnapshot) &&
+            typeof at === "number" &&
+            at >= last.from &&
+            at <= last.until
+          );
+        }),
+        "Sentry sent nothing it recorded during the last return",
+      ).toBe(true);
+    }
+  });
+}
 
 test("a secret query key and fragment on a normal page", async ({ page }) => {
   const recorder = await installEgressRecorder(page);
