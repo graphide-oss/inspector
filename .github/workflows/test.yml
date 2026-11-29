@@ -290,11 +290,11 @@ jobs:
       SCOPE: ${{ needs.scope.result == 'success' && needs.scope.outputs.inspector || 'full' }}
     runs-on: ${{ vars.TEST_RUNNER || 'graphide-linux-x64-32' }}
     timeout-minutes: 30
-    name: Inspector Tests ${{ matrix.shard }}/10
+    name: Inspector Tests ${{ matrix.shard }}/12
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
 
     steps:
       - name: Checkout code
@@ -352,27 +352,25 @@ jobs:
           TSUP_NO_DTS: "1"
         run: npm run build -w @mcpjam/sdk
 
-      - name: Run inspector tests (shard ${{ matrix.shard }}/10)
+      - name: Run inspector tests (shard ${{ matrix.shard }}/12)
         if: env.SCOPE != 'skip'
         shell: bash
         env:
           SHARD_NUM: ${{ matrix.shard }}
-          SHARD: ${{ matrix.shard }}/10
+          SHARD: ${{ matrix.shard }}/12
           SKIP_SDK_PREBUILD: "1"
-          VITEST_MAX_WORKERS: "5"
+          VITEST_MAX_WORKERS: "6"
         run: |
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           npm run pretest -w @mcpjam/inspector
           run_vitest_pair() {
-            local s1=$(( (SHARD_NUM - 1) * 3 + 1 ))
-            local s2=$(( (SHARD_NUM - 1) * 3 + 2 ))
-            local s3=$(( SHARD_NUM * 3 ))
+            local s1=$(( (SHARD_NUM - 1) * 2 + 1 ))
+            local s2=$(( SHARD_NUM * 2 ))
             local extra="$*"
-            npx concurrently -n scripts,s1,s2,s3 --kill-others-on-fail \
+            npx concurrently -n scripts,s1,s2 --kill-others-on-fail \
               "cd mcpjam-inspector && node --test scripts/__tests__/*.test.mjs" \
-              "node .github/scripts/retry-worker-crash.mjs bash -c 'cd mcpjam-inspector && NODE_OPTIONS=--max-old-space-size=3072 ../node_modules/.bin/vitest run --shard=${s1}/30 ${extra}'" \
-              "node .github/scripts/retry-worker-crash.mjs bash -c 'cd mcpjam-inspector && NODE_OPTIONS=--max-old-space-size=3072 ../node_modules/.bin/vitest run --shard=${s2}/30 ${extra}'" \
-              "node .github/scripts/retry-worker-crash.mjs bash -c 'cd mcpjam-inspector && NODE_OPTIONS=--max-old-space-size=3072 ../node_modules/.bin/vitest run --shard=${s3}/30 ${extra}'"
+              "node .github/scripts/retry-worker-crash.mjs bash -c 'cd mcpjam-inspector && NODE_OPTIONS=--max-old-space-size=4096 ../node_modules/.bin/vitest run --shard=${s1}/24 ${extra}'" \
+              "node .github/scripts/retry-worker-crash.mjs bash -c 'cd mcpjam-inspector && NODE_OPTIONS=--max-old-space-size=4096 ../node_modules/.bin/vitest run --shard=${s2}/24 ${extra}'"
           }
           case "$SCOPE" in
             changed)
