@@ -259,7 +259,7 @@ function pageNow(page: Page): Promise<number> {
 }
 
 const spaCorpusEntries = [...pageCorpus().entries()];
-const SPA_CHUNK_SIZE = 3;
+const SPA_CHUNK_SIZE = 2;
 const spaChunks: Array<Array<[number, [string, string]]>> = [];
 for (let i = 0; i < spaCorpusEntries.length; i += SPA_CHUNK_SIZE) {
   spaChunks.push(spaCorpusEntries.slice(i, i + SPA_CHUNK_SIZE));
